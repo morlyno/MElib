@@ -26,7 +26,7 @@ namespace MElib {
 	extern void PrintAssertMessage(std::string_view prefix, std::string_view condition, std::string_view message = {}, const std::source_location& location = std::source_location::current());
 }
 
-#if ENABLE_ASSERT
+#ifdef ENABLE_ASSERT
 	#define ME_CORE_ASSERT_MESSAGE_INTERNAL(_condition, ...) ::MElib::PrintAssertMessage("Core Assertion Failed", _condition __VA_OPT__(,) __VA_OPT__(std::format(__VA_ARGS__)))
 	#define ME_ASSERT_MESSAGE_INTERNAL(_condition, ...) ::MElib::PrintAssertMessage("Assertion Failed", _condition __VA_OPT__(,) __VA_OPT__(std::format(__VA_ARGS__)))
 
@@ -38,11 +38,11 @@ namespace MElib {
 #endif
 
 #ifdef ENABLE_VERIFY
-	#define ME_CORE_VERIFY_MESSAGE_INTERNAL(...) ::MElib::PrintAssertMessage("Core Verify Failed" __VA_OPT__(,) __VA_OPT__(std::format(__VA_ARGS__)))
-	#define ME_VERIFY_MESSAGE_INTERNAL(...) ::MElib::PrintAssertMessage("Verify Failed" __VA_OPT__(,) __VA_OPT__(std::format(__VA_ARGS__)))
+	#define ME_CORE_VERIFY_MESSAGE_INTERNAL(_condition, ...) ::MElib::PrintAssertMessage("Core Verify Failed", _condition __VA_OPT__(,) __VA_OPT__(std::format(__VA_ARGS__)))
+	#define ME_VERIFY_MESSAGE_INTERNAL(_condition, ...) ::MElib::PrintAssertMessage("Verify Failed", _condition __VA_OPT__(,) __VA_OPT__(std::format(__VA_ARGS__)))
 
-	#define ME_CORE_VERIFY(_condition, ...) if (!(_condition)) { ME_CORE_VERIFY_MESSAGE_INTERNAL(__VA_ARGS__); ME_DEBUG_BREAK(); }
-	#define ME_VERIFY(_condition, ...) if (!(_condition)) { ME_VERIFY_MESSAGE_INTERNAL(__VA_ARGS__); ME_DEBUG_BREAK(); }
+	#define ME_CORE_VERIFY(_condition, ...) if (!(_condition)) { ME_CORE_VERIFY_MESSAGE_INTERNAL(#_condition, __VA_ARGS__); ME_DEBUG_BREAK(); }
+	#define ME_VERIFY(_condition, ...) if (!(_condition)) { ME_VERIFY_MESSAGE_INTERNAL(#_condition, __VA_ARGS__); ME_DEBUG_BREAK(); }
 #else
 	#define ME_CORE_VERIFY(...) (void)0
 	#define ME_VERIFY(...) (void)0
