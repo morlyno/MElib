@@ -1,23 +1,22 @@
 #pragma once
 
 #include "MElib/Core/Core.h"
-#include "MElib/Memory/Buffer.h"
+#include "MElib/Core/Ref.h"
+
+#include <type_traits>
 
 namespace MElib {
 
 	namespace Internal {
 
-		template<typename T>
-		struct FunctionTraits
-		{
-			static constexpr bool IsMember = false;
-			static constexpr bool IsConst = false;
-		};
+		template<typename T, typename...>
+		struct FunctionTraits;
 
 		template<typename TReturn, typename... TArgs>
 		struct FunctionTraits<TReturn(*)(TArgs...)>
 		{
 			using Return = TReturn;
+			using Signature = TReturn(TArgs...);
 
 			static constexpr bool IsMember = false;
 			static constexpr bool IsConst = false;
@@ -28,6 +27,7 @@ namespace MElib {
 		{
 			using Return = TReturn;
 			using Class = TClass;
+			using Signature = TReturn(TArgs...);
 
 			static constexpr bool IsMember = true;
 			static constexpr bool IsConst = false;
@@ -38,37 +38,32 @@ namespace MElib {
 		{
 			using Return = TReturn;
 			using Class = TClass;
+			using Signature = TReturn(TArgs...);
 
 			static constexpr bool IsMember = true;
 			static constexpr bool IsConst = true;
 		};
 
+		template<typename T, typename... TArgs>
+		struct FunctionTraits : FunctionTraits<decltype(&T::operator())>
+		{
+		};
+
 	}
 
-	template<typename TReturn, typename... TArgs>
+	template<typename>
 	class Delegate;
+	class DelegateID;
 
-	class DelegateID
-	{
-	public:
-		DelegateID(const void* stub, const void* object) : m_Stub(stub), m_Object(object) {}
+	namespace Concepts {
 
-		bool IsBound() const { return m_Stub != nullptr; }
-		bool HasObject() const { return m_Object != nullptr; }
-
-		bool operator==(const DelegateID& other) const { return m_Stub == other.m_Stub && m_Object == other.m_Object; }
-		bool operator!=(const DelegateID& other) const { return !(*this == other); }
-
-		template<typename TReturn, typename... TArgs>
-		bool Equals(const Delegate<TReturn, TArgs...>& delegate) const
+		template<typename TFunc, typename TReturn, typename... TArgs>
+		concept invocable_r = requires(TFunc && func, TArgs&&... args)
 		{
-			return *this == delegate.GetBoundID();
-		}
+			{ std::invoke(std::forward<TFunc>(func), std::forward<TArgs>(args)...) } -> std::same_as<TReturn>;
+		};
 
-	private:
-		const void* m_Stub = nullptr;
-		const void* m_Object = nullptr;
-	};
+	}
 
 	template<typename TReturn, typename... TArgs>
 	class Delegate<TReturn(TArgs...)>
@@ -78,27 +73,41 @@ namespace MElib {
 		using TInvokationStub = TReturn(*)(TObjectPtr, TArgs&&...);
 		using TDestructorStub = void(*)(TObjectPtr);
 
+		template<typename TCallable>
+		static constexpr bool IsAllocated = sizeof(std::decay_t<TCallable>) > sizeof(TObjectPtr) || !std::invocable<const TCallable, TArgs...>;
+
 	public:
+		using Signature = TReturn(TArgs...);
+
 		Delegate() = default;
+		Delegate(Delegate&& other);
+		Delegate& operator=(Delegate&& other);
+		~Delegate();
+
+		Delegate(const Delegate&)            = delete;
+		Delegate& operator=(const Delegate&) = delete;
 
 		template<auto TFunction>
-			requires std::is_invocable_r_v<TReturn, decltype(TFunction), TArgs...>
+			requires Concepts::invocable_r<decltype(TFunction), TReturn, TArgs...>
 		void Bind();
 
 		template<auto TFunction, typename TClass>
-			requires std::is_invocable_r_v<TReturn, decltype(TFunction), TClass*, TArgs...>
+			requires Concepts::invocable_r<decltype(TFunction), TReturn, TClass*, TArgs...>
 		void Bind(TClass* object);
 
-		template<typename TCallable>
-			requires std::invocable<TCallable, TArgs...>
+		template<auto TFunction, typename TClass>
+			requires Concepts::invocable_r<decltype(TFunction), TReturn, TClass*, TArgs...>
+		void Bind(Ref<TClass> object);
+
+		template<Concepts::invocable_r<TReturn, TArgs...> TCallable>
 		void Bind(TCallable&& callable);
 
 		void Unbind();
-		TReturn Invoke(TArgs&&... args) const;
-		TReturn operator()(TArgs&&... args) const { return Invoke(std::forward<TArgs>(args)...); }
+		TReturn Invoke(TArgs... args) const;
+		TReturn operator()(TArgs... args) const { return Invoke(std::forward<TArgs>(args)...); }
 
 		bool IsBound() const { return m_Stub != nullptr; }
-		operator bool() const { return IsBound; }
+		operator bool() const { return IsBound(); }
 
 		DelegateID GetBoundID() const;
 
@@ -128,7 +137,7 @@ namespace MElib {
 		template<typename TCallable>
 		static TReturn CallableStub(TObjectPtr object, TArgs&&... args)
 		{
-			if constexpr (sizeof(TCallable) <= sizeof(TObjectPtr))
+			if constexpr (!IsAllocated<TCallable>)
 			{
 				auto& callable = reinterpret_cast<TCallable&>(object);
 				return callable(std::forward<TArgs>(args)...);
@@ -143,17 +152,15 @@ namespace MElib {
 		template<typename TCallable>
 		static void DestructorStub(TObjectPtr object)
 		{
-			static constexpr bool allocated = sizeof(TCallable) > sizeof(TObjectPtr);
-
 			if constexpr (!std::is_trivially_destructible_v<std::decay_t<TCallable>>)
 			{
-				if constexpr (allocated)
+				if constexpr (IsAllocated<TCallable>)
 					static_cast<TCallable*>(object)->~TCallable();
 				else
 					reinterpret_cast<TCallable&>(object).~TCallable();
 			}
 
-			if constexpr (allocated)
+			if constexpr (IsAllocated<TCallable>)
 			{
 				operator delete(object);
 			}
@@ -166,13 +173,111 @@ namespace MElib {
 		TDestructorStub m_DestructorStub = nullptr;
 	};
 
+	class DelegateID
+	{
+	public:
+		DelegateID(const void* stub, const void* object) : m_Stub(stub), m_Object(object) {}
+
+		bool IsBound() const { return m_Stub != nullptr; }
+		bool HasObject() const { return m_Object != nullptr; }
+
+		bool operator==(const DelegateID& other) const { return m_Stub == other.m_Stub && m_Object == other.m_Object; }
+		bool operator!=(const DelegateID& other) const { return !(*this == other); }
+
+		template<typename TReturn, typename... TArgs>
+		bool Equals(const Delegate<TReturn(TArgs...)>& delegate) const
+		{
+			return *this == delegate.GetBoundID();
+		}
+
+	private:
+		const void* m_Stub = nullptr;
+		const void* m_Object = nullptr;
+	};
+
+	template<auto TFunction>
+	auto MakeDelegate()
+	{
+		using Traits = Internal::FunctionTraits<decltype(TFunction)>;
+
+		Delegate<typename Traits::Signature> delegate;
+		delegate.Bind<TFunction>();
+		return delegate;
+	}
+
+	template<auto TFunction, typename TClass>
+	auto MakeDelegate(TClass* object)
+	{
+		using Traits = Internal::FunctionTraits<decltype(TFunction)>;
+
+		Delegate<typename Traits::Signature> delegate;
+		delegate.Bind<TFunction>(object);
+		return delegate;
+	}
+
+	template<auto TFunction, typename TClass>
+	auto MakeDelegate(MElib::Ref<TClass> object)
+	{
+		using Traits = Internal::FunctionTraits<decltype(TFunction)>;
+
+		Delegate<typename Traits::Signature> delegate;
+		delegate.Bind<TFunction>(object);
+		return delegate;
+	}
+
+	template<typename TCallable>
+	auto MakeDelegate(TCallable&& callable)
+	{
+		using Traits = Internal::FunctionTraits<std::decay_t<TCallable>>;
+
+		Delegate<typename Traits::Signature> delegate;
+		delegate.Bind(std::forward<TCallable>(callable));
+		return delegate;
+	}
+
+	template<typename TSignature, typename TCallable>
+	auto MakeDelegate(TCallable&& callable)
+	{
+		Delegate<TSignature> delegate;
+		delegate.Bind(std::forward<TCallable>(callable));
+		return delegate;
+	}
+
 }
 
 namespace MElib {
 
 	template<typename TReturn, typename... TArgs>
+	MElib::Delegate<TReturn(TArgs... )>::~Delegate()
+	{
+		Unbind();
+	}
+
+	template<typename TReturn, typename... TArgs>
+	MElib::Delegate<TReturn(TArgs... )>::Delegate(Delegate&& other)
+		:
+		m_Object(std::exchange(other.m_Object, nullptr)),
+		m_Stub(std::exchange(other.m_Stub, nullptr)),
+		m_DestructorStub(std::exchange(other.m_DestructorStub, nullptr))
+	{
+	}
+
+	template<typename TReturn, typename... TArgs>
+	MElib::Delegate<TReturn(TArgs...)>& MElib::Delegate<TReturn(TArgs...)>::operator=(Delegate&& other)
+	{
+		if (this == std::addressof(other))
+			return *this;
+
+		Unbind();
+		m_Object         = std::exchange(other.m_Object,         nullptr);
+		m_Stub           = std::exchange(other.m_Stub,           nullptr);
+		m_DestructorStub = std::exchange(other.m_DestructorStub, nullptr);
+		return *this;
+	}
+
+	template<typename TReturn, typename... TArgs>
 	template<auto TFunction>
-		requires std::is_invocable_r_v<TReturn, decltype(TFunction), TArgs...>
+		requires Concepts::invocable_r<decltype(TFunction), TReturn, TArgs...>
 	void Delegate<TReturn(TArgs...)>::Bind()
 	{
 		Unbind();
@@ -182,7 +287,7 @@ namespace MElib {
 
 	template<typename TReturn, typename... TArgs>
 	template<auto TFunction, typename TClass>
-		requires std::is_invocable_r_v<TReturn, decltype(TFunction), TClass*, TArgs...>
+		requires Concepts::invocable_r<decltype(TFunction), TReturn, TClass*, TArgs...>
 	void Delegate<TReturn(TArgs...)>::Bind(TClass* object)
 	{
 		Unbind();
@@ -191,23 +296,35 @@ namespace MElib {
 	}
 
 	template<typename TReturn, typename... TArgs>
-	template<typename TCallable>
-		requires std::invocable<TCallable, TArgs...>
+	template<auto TFunction, typename TClass>
+		requires Concepts::invocable_r<decltype(TFunction), TReturn, TClass*, TArgs...>
+	void Delegate<TReturn(TArgs...)>::Bind(Ref<TClass> object)
+	{
+		Unbind();
+		m_Object = object.Detach();
+		m_Stub = FunctionStub<TFunction>;
+		m_DestructorStub = [](TObjectPtr object)
+		{
+			Ref<TClass> ref;
+			ref.Attach(static_cast<TClass*>(object));
+		};
+	}
+
+	template<typename TReturn, typename... TArgs>
+	template<Concepts::invocable_r<TReturn, TArgs...> TCallable>
 	void Delegate<TReturn(TArgs...)>::Bind(TCallable&& callable)
 	{
 		Unbind();
 
 		using CallableType = std::decay_t<TCallable>;
-		static constexpr bool smallCallable = sizeof(CallableType) <= sizeof(TObjectPtr);
 
-		if constexpr (!std::is_trivially_destructible_v<CallableType> || !smallCallable)
+		if constexpr (!std::is_trivially_destructible_v<CallableType> || IsAllocated<TCallable>)
 			m_DestructorStub = DestructorStub<CallableType>;
 
-		if constexpr (smallCallable)
+		if constexpr (!IsAllocated<TCallable>)
 		{
 			m_Stub = CallableStub<CallableType>;
 			new (&m_Object) CallableType(std::forward<TCallable>(callable));
-
 			return;
 		}
 
@@ -230,7 +347,7 @@ namespace MElib {
 	}
 
 	template<typename TReturn, typename... TArgs>
-	TReturn Delegate<TReturn(TArgs...)>::Invoke(TArgs&&... args) const
+	TReturn Delegate<TReturn(TArgs...)>::Invoke(TArgs... args) const
 	{
 		return std::invoke(m_Stub, m_Object, std::forward<TArgs>(args)...);
 	}
