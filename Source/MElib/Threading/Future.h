@@ -139,7 +139,7 @@ namespace MElib {
 		auto OnReady(TFunc&& func) -> Waitable
 		{
 			m_Future.SetContinuation([f = std::move(func)](Internal::AssosiatedState<T>* state) { f(Future<T>(state)); });
-			return Waitable(m_Future.ResetAnd().State());
+			return Waitable(m_Future.State());
 		}
 
 	private:
@@ -165,7 +165,7 @@ namespace MElib {
 		auto OnReady(TFunc&& func) -> Waitable
 		{
 			m_Future.SetContinuation([f = std::move(func)](Internal::AssosiatedState<T*>* state) { f(Future<T&>(state)); });
-			return Waitable(m_Future.ResetAnd().State());
+			return Waitable(m_Future.State());
 		}
 
 	private:
@@ -191,7 +191,7 @@ namespace MElib {
 		auto OnReady(TFunc&& func) -> Waitable
 		{
 			m_Future.SetContinuation([f = std::move(func)](Internal::AssosiatedState<int>* state) { f(Future<void>(state)); });
-			return Waitable(m_Future.ResetAnd().State());
+			return Waitable(m_Future.State());
 		}
 
 	private:
