@@ -57,12 +57,6 @@ namespace MElib {
 
 	namespace Concepts {
 
-		template<typename TFunc, typename TReturn, typename... TArgs>
-		concept invocable_r = requires(TFunc && func, TArgs&&... args)
-		{
-			{ std::invoke(std::forward<TFunc>(func), std::forward<TArgs>(args)...) } -> std::same_as<TReturn>;
-		};
-
 	}
 
 	template<typename TReturn, typename... TArgs>

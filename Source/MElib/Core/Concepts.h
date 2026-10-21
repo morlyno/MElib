@@ -5,11 +5,16 @@
 #include <type_traits>
 #include <concepts>
 #include <tuple>
+#include <functional>
 
 namespace MElib {
 
 	namespace TypeTraits
 	{
+
+		template<typename... Args>
+		struct pack {};
+
 		template<typename T1, typename T2>
 		struct is_same_template : std::is_same<T1, T2> {};
 
@@ -78,6 +83,53 @@ namespace MElib {
 		template<typename T>
 		using return_type_t = return_type_function_t<T>;
 
+		namespace Internal {
+
+			///////////////////////////////////////////////////////////////////////////
+			//// function args ////////////////////////////////////////////////////////
+			///////////////////////////////////////////////////////////////////////////
+
+			template<typename T>
+			struct function_args;
+
+			template<typename Return, typename... Args>
+			struct function_args<Return(*)(Args...)>
+			{
+				using type = std::tuple<Args...>;
+				using pack = TypeTraits::pack<Args...>;
+			};
+
+			template<typename Return, typename Object, typename... Args>
+			struct function_args<Return(Object::*)(Args...)>
+			{
+				using type = std::tuple<Args...>;
+				using pack = TypeTraits::pack<Args...>;
+			};
+
+			template<typename Return, typename Object, typename... Args>
+			struct function_args<Return(Object::*)(Args...) const>
+			{
+				using type = std::tuple<Args...>;
+				using pack = TypeTraits::pack<Args...>;
+			};
+
+			template<typename T>
+				requires requires { &T::operator(); }
+			struct function_args<T> : function_args<decltype(&T::operator())>
+			{
+			};
+
+		}
+
+		template<typename T>
+		using function_args = Internal::function_args<T>;
+
+		template<typename T>
+		using function_args_type = typename Internal::function_args<T>::type;
+
+		template<typename T>
+		using function_args_pack = typename Internal::function_args<T>::pack;
+
 	}
 
 	namespace Concepts {
@@ -88,8 +140,17 @@ namespace MElib {
 		using std::same_as;
 		using std::convertible_to;
 		using std::constructible_from;
-
 		using std::derived_from;
+		using std::invocable;
+
+		template<typename TFunc, typename TReturn, typename... TArgs>
+		concept invocable_r = requires(TFunc && func, TArgs&&... args)
+		{
+			{ std::invoke(std::forward<TFunc>(func), std::forward<TArgs>(args)...) } -> std::same_as<TReturn>;
+		};
+
+		template<typename T, template<typename...> typename Template>
+		concept specialization = TypeTraits::is_specialization_v<T, Template>;
 
 		template<typename T0, typename T1>
 		concept not_same_as = !same_as<T0, T1>;

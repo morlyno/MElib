@@ -66,3 +66,16 @@ namespace MElib::Async {
 	};
 
 }
+
+namespace MElib::Concepts {
+
+	template<typename T>
+	concept VoidAwaitable = Awaitable<T> && std::same_as<typename Async::AwaitableTraits<T>::Return, void>;
+
+	template<typename T>
+	concept Scheduler = requires(T scheduler)
+	{
+		{ scheduler.Schedule() } -> Awaitable;
+	};
+
+}
