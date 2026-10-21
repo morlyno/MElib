@@ -3,8 +3,8 @@
 #include "MElib/Core/Core.h"
 #include "MElib/Core/Utilities.h"
 
-#include "MElib/Async/AwaitableTraits.h"
-#include "MElib/Async/PromiseResult.h"
+#include "MElib/Async/Concepts.h"
+#include "MElib/Async/Internal/PromiseResult.h"
 
 #include <atomic>
 #include <coroutine>
@@ -75,20 +75,37 @@ namespace MElib::Async {
 
 	}
 
-	template<typename Awaitable, typename Return = AwaitableTraits<Awaitable>::Return>
-	auto SyncWait(Awaitable&& awaitable) -> Return
-	{
-		Internal::CoroutineGuard guard;
+	namespace Pipe {
 
-		auto coroutine = Internal::MakeSyncWaitTask(Internal::SyncWaitTag<Return>{}, std::forward<Awaitable>(awaitable));
-		guard.Coroutine = coroutine;
+		struct SyncWaitFn
+		{
+			template<typename Awaitable, typename Return = AwaitableTraits<Awaitable>::Return>
+			static auto operator()(Awaitable&& awaitable) -> Return
+			{
+				Internal::CoroutineGuard guard;
 
-		std::atomic<bool> finished;
-		coroutine.promise().Start(finished);
-		finished.wait(false);
+				auto coroutine = Internal::MakeSyncWaitTask(Internal::SyncWaitTag<Return>{}, std::forward<Awaitable>(awaitable));
+				guard.Coroutine = coroutine;
 
-		return coroutine.promise().Result();
+				std::atomic<bool> finished;
+				coroutine.promise().Start(finished);
+				finished.wait(false);
+
+				return coroutine.promise().Result();
+			}
+		};
+
+		static constexpr SyncWaitFn SyncWait;
+
+		template<typename Lhs>
+		decltype(auto) operator|(Lhs&& lhs, SyncWaitFn)
+		{
+			return SyncWait(std::forward<Lhs>(lhs));
+		}
+
 	}
+
+	using Pipe::SyncWait;
 
 }
 
