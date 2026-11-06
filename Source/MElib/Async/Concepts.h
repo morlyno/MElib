@@ -73,9 +73,10 @@ namespace MElib::Concepts {
 	concept VoidAwaitable = Awaitable<T> && std::same_as<typename Async::AwaitableTraits<T>::Return, void>;
 
 	template<typename T>
-	concept Scheduler = requires(T scheduler)
+	concept Scheduler = requires(T scheduler, std::coroutine_handle<> handle)
 	{
 		{ scheduler.Schedule() } -> Awaitable;
+		{ scheduler.Resume(handle) };
 	};
 
 }

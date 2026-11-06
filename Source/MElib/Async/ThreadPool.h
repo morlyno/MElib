@@ -49,8 +49,9 @@ namespace MElib::Async {
 			requires (Concepts::invocable_r<Function, void, Args...> || Concepts::VoidAwaitable<std::invoke_result_t<Function, Args...>>)
 		void Submit(Function&& function, Args&&... args);
 
-	private:
 		void Resume(std::coroutine_handle<> coroutine);
+
+	private:
 		bool ScheduleCoroutine(std::coroutine_handle<> coroutine);
 		void Worker(std::stop_token token, uint32_t index);
 
